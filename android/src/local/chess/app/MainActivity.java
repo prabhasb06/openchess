@@ -21,6 +21,7 @@ import android.window.OnBackInvokedDispatcher;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,6 +30,7 @@ import org.json.JSONObject;
 /** The bundled app can use on-device Stockfish or an explicitly paired computer. */
 public class MainActivity extends Activity {
   private static final String ORIGIN = "appassets.androidplatform.net";
+  private static final String PENDING_EXPORT_STATE = "pendingExport";
   private WebView web;
   private SharedPreferences config;
   private OfflineStockfish offlineEngine;
@@ -36,11 +38,13 @@ public class MainActivity extends Activity {
   private final ConcurrentHashMap<String, Socket> connections = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, AtomicBoolean> requests = new ConcurrentHashMap<>();
   private ValueCallback<Uri[]> fileCallback;
-  private String pendingExport;
+  private File pendingExport;
   private Runnable unregisterBack = () -> {};
 
   @Override public void onCreate(Bundle state) {
     super.onCreate(state);
+    String exportName = state == null ? null : state.getString(PENDING_EXPORT_STATE);
+    if (exportName != null) pendingExport = new File(getCacheDir(), exportName);
     config = getSharedPreferences("engine", MODE_PRIVATE);
     offlineEngine = new OfflineStockfish(new File(getApplicationInfo().nativeLibraryDir));
     web = new WebView(this);
@@ -204,9 +208,31 @@ public class MainActivity extends Activity {
     }
     @JavascriptInterface public void saveFile(String name, String text) {
       if (text.length() > 4194304) return;
+      // The document picker can outlive this app process. Only save the staged
+      // file's name in instance state, which has a much smaller size limit.
+      File staged = null;
+      try {
+        staged = File.createTempFile("chess-export-", ".tmp", getCacheDir());
+        Files.write(staged.toPath(), text.getBytes(StandardCharsets.UTF_8));
+      } catch (IOException failure) {
+        if (staged != null) staged.delete();
+        runOnUiThread(() -> {
+          if (!isDestroyed()) Toast.makeText(MainActivity.this, "Could not prepare file", Toast.LENGTH_LONG).show();
+        });
+        return;
+      }
+      File prepared = staged;
       runOnUiThread(() -> {
-        if (pendingExport != null) { Toast.makeText(MainActivity.this, "Finish the current file export first", Toast.LENGTH_SHORT).show(); return; }
-        pendingExport = text;
+        if (isFinishing() || isDestroyed()) {
+          prepared.delete();
+          return;
+        }
+        if (pendingExport != null) {
+          prepared.delete();
+          Toast.makeText(MainActivity.this, "Finish the current file export first", Toast.LENGTH_SHORT).show();
+          return;
+        }
+        pendingExport = prepared;
         String filename = name.replaceAll("[^a-zA-Z0-9._-]", "_");
         String mimeType = filename.toLowerCase(Locale.ROOT).endsWith(".pgn")
             ? "application/x-chess-pgn" : "text/plain";
@@ -214,7 +240,13 @@ public class MainActivity extends Activity {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(mimeType)
             .putExtra(Intent.EXTRA_TITLE, filename);
-        try { startActivityForResult(intent, 21); } catch (Exception e) { pendingExport = null; Toast.makeText(MainActivity.this, "No file picker available", Toast.LENGTH_LONG).show(); }
+        try {
+          startActivityForResult(intent, 21);
+        } catch (Exception e) {
+          pendingExport = null;
+          prepared.delete();
+          Toast.makeText(MainActivity.this, "No file picker available", Toast.LENGTH_LONG).show();
+        }
       });
     }
   }
@@ -251,17 +283,21 @@ public class MainActivity extends Activity {
       callback.onReceiveValue(picked == null ? null : new Uri[] {picked});
     }
     if (request == 21) {
-      String text = pendingExport; pendingExport = null;
+      File staged = pendingExport;
+      pendingExport = null;
       Uri destination = result == RESULT_OK && data != null ? data.getData() : null;
-      if (destination != null && text != null) {
+      try {
+        if (destination == null) return;
+        if (staged == null || !staged.isFile()) throw new IOException("Export data is unavailable");
         try (OutputStream output = getContentResolver().openOutputStream(destination)) {
           if (output == null) throw new IOException("Document provider did not open the file");
-          output.write(text.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-          Toast.makeText(this, "Could not save file", Toast.LENGTH_LONG).show();
-          return;
+          Files.copy(staged.toPath(), output);
         }
         Toast.makeText(this, "File saved", Toast.LENGTH_SHORT).show();
+      } catch (Exception e) {
+        Toast.makeText(this, "Could not save file", Toast.LENGTH_LONG).show();
+      } finally {
+        if (staged != null) staged.delete();
       }
     }
   }
@@ -286,7 +322,11 @@ public class MainActivity extends Activity {
       if (web.canGoBack()) web.goBack(); else finish();
     });
   }
-  @Override protected void onSaveInstanceState(Bundle state) { web.saveState(state); super.onSaveInstanceState(state); }
+  @Override protected void onSaveInstanceState(Bundle state) {
+    if (pendingExport != null) state.putString(PENDING_EXPORT_STATE, pendingExport.getName());
+    web.saveState(state);
+    super.onSaveInstanceState(state);
+  }
   @Override protected void onPause() { web.onPause(); super.onPause(); }
   @Override protected void onResume() { super.onResume(); web.onResume(); }
   private static void closeConnection(Socket socket) {
@@ -294,6 +334,7 @@ public class MainActivity extends Activity {
   }
 
   @Override protected void onDestroy() {
+    if (isFinishing() && pendingExport != null) pendingExport.delete();
     unregisterBack.run();
     offlineEngine.close();
     for (Socket socket : connections.values()) closeConnection(socket);

@@ -21,6 +21,7 @@ export function BotResult({ game: c, quickAnalysis, onClose, onShare, onReview, 
   const [audioNotice, setAudioNotice] = useState("");
   const synth = window.speechSynthesis;
   const blunders = report ? report.counts[side].Blunder : "—";
+  const misses = report ? report.counts[side].Miss ?? 0 : "—";
   const tip = status === "running"
     ? "One moment while I break your game down…"
     : !c.moves.length
@@ -76,7 +77,8 @@ export function BotResult({ game: c, quickAnalysis, onClose, onShare, onReview, 
         <div className="am-bot-result-counts" aria-label="Move classifications">
           {[
             { label: "Book", Icon: BookOpen, color: "#d8a67e", value: "—", description: "Book move count unavailable" },
-            { label: "Miss", Icon: X, color: "#ff7769", value: "—", description: "Miss count unavailable" },
+            { label: "Miss", Icon: X, color: "#ff7769", value: misses,
+              description: report ? `Estimated misses: ${misses}` : "Miss count unavailable" },
             { label: "Blunder", Icon: TriangleAlert, color: "#fa412d", value: blunders,
               description: report ? `Estimated blunders: ${blunders}` : "Blunder count unavailable" },
           ].map(({ label, Icon, color, value, description }) => (

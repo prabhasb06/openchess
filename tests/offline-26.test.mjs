@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Chess } from "chess.js";
 import { botSearch, chooseOpponentMove, coachFeedback, coachHint } from "../src/android/offline-opponents.js";
 import { adjustableBot, mobileBots } from "../src/android/local-bots.js";
+import { createMobileGameController } from "../src/android/useMobileGame.js";
 import { classifyMove, sacrificeCapture, runGameReview } from "../src/review-model.js";
 import { analyzePosition } from "../server.mjs";
 
@@ -97,6 +98,42 @@ test("coach clues and comments name the legal moves Stockfish found", () => {
   assert.match(coachHint(board, "g1f3"), /knight on g1/);
   const move = board.move("f3");
   assert.match(coachFeedback(move, score(.3, "g1f3"), score(-.75, "e7e5"), "standard"), /e5.*Nf3/);
+});
+
+test("the second coach hint reveals the first search result without querying the engine again", async () => {
+  const requests = [];
+  const controller = createMobileGameController({
+    storage: null,
+    playSound: () => {},
+    unlockSound: () => {},
+    request: async (_, options) => {
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      const bestmove = requests.length === 1 ? "g1f3" : "d2d4";
+      return { ok: true, json: async () => ({ bestmove, evaluation: 0 }) };
+    },
+  });
+  const setup = { mode: "bot", bot: { name: "Vale", coach: true, rating: 850 } };
+  try {
+    controller.start(setup);
+    await controller.getHint();
+    assert.match(controller.getSnapshot().coachFeedback, /knight on g1/);
+    assert.equal(controller.getSnapshot().hint, "");
+    await controller.getHint();
+    assert.equal(controller.getSnapshot().hint, "g1f3");
+    assert.equal(requests.length, 1);
+
+    const board = new Chess();
+    board.move("e4");
+    board.move("e5");
+    controller.start({ ...setup, fen: board.fen() });
+    await controller.getHint();
+    assert.equal(requests.length, 2);
+    assert.match(controller.getSnapshot().coachFeedback, /pawn on d2/);
+    assert.equal(controller.getSnapshot().hint, "");
+  } finally {
+    controller.dispose();
+  }
 });
 
 test("real Stockfish distinguishes a sound smothered-mate sacrifice from a queen giveaway", async () => {

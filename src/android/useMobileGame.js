@@ -68,6 +68,7 @@ export function createMobileGameController({
     nonce = 0;
   let botController = null,
     hintController = null,
+    coachHintAnswer = null,
     anchor = now(),
     clockHistory = [];
   let game = new Chess(), analysisTree = null,
@@ -172,8 +173,7 @@ export function createMobileGameController({
     botController = null;
     state.busy = false;
     state.coachFeedback = "";
-    state.coachHintFen = "";
-    state.coachHintMove = "";
+    coachHintAnswer = null;
     cancelHint();
   }
   function archive() {
@@ -481,8 +481,6 @@ export function createMobileGameController({
         result: record.result || "",
         busy: false,
         hintBusy: false,
-        coachHintFen: "",
-        coachHintMove: "",
         error: "",
         hint: "",
         engine: null,
@@ -604,10 +602,20 @@ export function createMobileGameController({
   async function getHint({ showHint = true } = {}) {
     if (!active || state.paused || state.result || state.busy || state.hintBusy)
       return null;
+    const fen = snapshot.display.fen();
+    const coach = showHint && state.bot?.coach;
+    if (coach && coachHintAnswer?.fen === fen) {
+      const answer = coachHintAnswer.data;
+      state.hint = answer.bestmove;
+      state.engine = answer;
+      state.error = "";
+      state.coachFeedback = "Try the highlighted move.";
+      emit();
+      return answer;
+    }
     cancelHint();
     const controller = new AbortController(),
       token = hintRevision,
-      fen = snapshot.display.fen(),
       view = state.view;
     hintController = controller;
     state.hintBusy = true;
@@ -626,12 +634,16 @@ export function createMobileGameController({
         snapshot.display.fen() !== fen
       )
         return null;
-      if (showHint && state.bot?.coach) {
-        const reveal = state.coachHintFen === fen;
-        state.hint = reveal ? state.coachHintMove : "";
-        state.coachFeedback = reveal ? "Try the highlighted move." : coachHint(snapshot.display, data.bestmove);
-        state.coachHintMove = state.hint || data.bestmove;
-        state.coachHintFen = fen;
+      if (coach) {
+        const board = snapshot.display;
+        const bestmove = data.bestmove;
+        if (board.moves({ verbose: true }).some(move => uci(move) === bestmove)) {
+          coachHintAnswer = { fen, data };
+          state.coachFeedback = coachHint(board, bestmove);
+        } else {
+          coachHintAnswer = null;
+          state.coachFeedback = coachHint(board);
+        }
       } else {
         state.hint = showHint ? data.bestmove || "" : "";
       }

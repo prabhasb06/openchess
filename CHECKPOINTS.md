@@ -93,6 +93,14 @@ Three uncached Game Reviews of the same 40-move game took 16.474, 13.862, and 14
 
 Android runtime verification ran on the emulator. The Samsung was unavailable through ADB during these checks.
 
+## Android maintenance after 2.6.10
+
+A fresh Windows checkout with `core.autocrlf=true` rebuilt the exact published APK once the two build inputs were pinned to LF in Git.
+
+The emulator reproduced an empty PGN when Android reclaimed the Chess Local process behind the Save picker. The fixed build restored the pending export and wrote the original PGN. Ordinary PGN export, import, and picker cancellation also passed.
+
+The second coach Hint tap reveals the move calculated for the first clue, using one Stockfish search for both taps. Result screens now show the existing review counts for Great and Miss in two-player games and Miss in bot and coach games. All 26 source tests passed, and the offline emulator suite matched result counters against the full review.
+
 ## Run the checks
 
 Launch the debuggable emulator build with the package ID `local.chess.openchess.smoke`. Set `OPENCHESS_TEST_SERIAL` or `OPENCHESS_TEST_PACKAGE` if your emulator uses a different serial or package ID.
@@ -106,6 +114,7 @@ node tests/android-emulator-smoke.mjs --review-resume
 node tests/android-emulator-smoke.mjs --stockfish-slider
 node tests/android-emulator-smoke.mjs --coach-review
 node tests/android-emulator-smoke.mjs --pgn-files
+node tests/android-emulator-smoke.mjs --pgn-export-recreation
 node tests/android-emulator-smoke.mjs --lan
 ```
 

@@ -103,11 +103,18 @@ async function checkLocal(onResult) {
   await touchSquare("d8", "h4");
   const result = page.getByRole("dialog", {name:"Game over"});
   await result.waitFor();
+  const summary = {};
+  for (const [classification, label] of [["Great", "Great Moves"], ["Miss", "Misses"], ["Blunder", "Blunders"]]) {
+    summary[classification] = Number(await result.getByLabel(new RegExp(`^${label}: \\d+$`)).textContent());
+  }
   if (onResult) await onResult(result);
   await result.getByRole("button", {name:"Game Review", exact:true}).click();
   await page.locator('[data-mobile-review-status="complete"]').waitFor({timeout:60000});
   const openedPgn = await read("chess-local-review-pgn");
   const review = (await read("chess-local-reviews-v1")).find(item => item.pgn === openedPgn);
+  for (const [classification, count] of Object.entries(summary)) {
+    assert.equal(count, review.counts.w[classification] + review.counts.b[classification]);
+  }
   assert.equal(review.moves.at(-1).afterEval.winner, "b");
   assert.equal(review.moves.at(-1).san, "Qh4#");
   await page.reload({waitUntil:"domcontentloaded"});
@@ -129,20 +136,23 @@ function tapNativeControl(label, attribute = "text") {
   shell("input", "tap", String(Math.round((left + right) / 2)), String(Math.round((top + bottom) / 2)));
 }
 
-async function checkPgnFiles() {
+async function waitForChooser(expected) {
   const isChooser = () => /topResumedActivity=.*documentsui/.test(shell("dumpsys", "activity", "activities"));
-  async function waitForChooser(expected) {
-    for (let attempt = 0; attempt < 25; attempt++) {
-      if (isChooser() === expected) return;
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
-    assert.fail(expected ? "The file picker did not open" : "The file picker did not close");
+  for (let attempt = 0; attempt < 25; attempt++) {
+    if (isChooser() === expected) return;
+    await new Promise(resolve => setTimeout(resolve, 250));
   }
-  const downloads = () => shell("ls", "-1", "/sdcard/Download").split(/\r?\n/).filter(Boolean);
-  function pickDownloads() {
-    tapNativeControl("Show roots", "content-desc");
-    tapNativeControl("Downloads");
-  }
+  assert.fail(expected ? "The file picker did not open" : "The file picker did not close");
+}
+
+const downloads = () => shell("ls", "-1", "/sdcard/Download").split(/\r?\n/).filter(Boolean);
+
+function pickDownloads() {
+  tapNativeControl("Show roots", "content-desc");
+  tapNativeControl("Downloads");
+}
+
+async function checkPgnFiles() {
   let filename;
   await goHome();
   await checkLocal(async () => {
@@ -186,6 +196,39 @@ async function checkPgnFiles() {
   imported.loadPgn(await read("chess-local-review-pgn"));
   assert.deepEqual(imported.history(), exported.history());
   console.log("Native PGN export and import passed after cancelling and reopening each document picker");
+}
+
+async function checkPgnExportRecreation() {
+  const name = "openchess-recreation-" + randomBytes(4).toString("hex") + ".pgn";
+  const pgn = '[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1';
+  assert.match(serial, /^emulator-\d+$/, "Run the recreation check on an emulator");
+  assert.match(packageName, /^local\.chess\.openchess(\.[a-zA-Z0-9_]+)+$/, "Use an isolated emulator test package");
+  try {
+    await page.evaluate(({ name, pgn }) => window.ChessLocalAndroid.saveFile(name, pgn), { name, pgn });
+    await waitForChooser(true);
+    for (let attempt = 0; attempt < 25; attempt++) {
+      shell("am", "kill", packageName);
+      if (!shell("pidof " + packageName + " || true")) break;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assert.equal(shell("pidof " + packageName + " || true"), "", "Android did not reclaim the app process behind the picker");
+    pickDownloads();
+    tapNativeControl("SAVE");
+    await waitForChooser(false);
+    let exported = "";
+    for (let attempt = 0; attempt < 25; attempt++) {
+      if (downloads().includes(name)) {
+        exported = execFileSync(adb, ["-s", serial, "exec-out", "cat", "/sdcard/Download/" + name], { encoding: "utf8" });
+        if (exported) break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assert.equal(exported, pgn, "The exported PGN after Android recreated the app activity must match the original");
+    console.log("Native PGN export wrote the complete game after Android recreated the app activity");
+  } finally {
+    if (/topResumedActivity=.*documentsui/.test(shell("dumpsys", "activity", "activities"))) back();
+    if (downloads().includes(name)) shell("rm", "/sdcard/Download/" + name);
+  }
 }
 
 async function checkLanPairing() {
@@ -299,9 +342,13 @@ async function checkCoach() {
   assert.equal((await activeGame("coach")).moves[0], "e2e4");
   await button("Resign").click();
   await button("Resign").last().click();
+  const resultMisses = Number(await page.locator(".am-bot-result-counts").getByLabel(/^Estimated misses: \d+$/).textContent());
   await button("Game Review").last().click();
   await page.locator('[data-mobile-review-status="complete"]').waitFor({timeout:60000});
   assert.match(await read("chess-local-review-pgn"), /\[Coach "Vale"\]/);
+  const coachPgn = await read("chess-local-review-pgn");
+  const report = (await read("chess-local-reviews-v1")).find(item => item.pgn === coachPgn);
+  assert.equal(resultMisses, report.counts.w.Miss);
   await button("Review").click();
   const coach = name => page.locator(".am-review-coach").getByText("Coach " + name, {exact:true});
   await coach("Vale").waitFor();
@@ -762,6 +809,8 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes("--pgn-files")) {
     await checkPgnFiles();
+  } else if (process.argv.includes("--pgn-export-recreation")) {
+    await checkPgnExportRecreation();
   } else if (process.argv.includes("--lan")) {
     await checkLanPairing();
   } else if (process.argv.includes("--extended")) {

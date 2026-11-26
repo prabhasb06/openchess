@@ -137,9 +137,7 @@ export function useResultAnalysis(pgn, enabled) {
 /**
  * Pass-and-play result content reconstructed from native 4.10.23 XML resources.
  * Classic card sizing/typography/actions are statically established. Full-screen
- * arrangement follows the preference description and shared avatar dimensions;
- * its runtime geometry/dynamic theme binding remain unobserved. No cloud rating,
- * Great Move/Miss scoring or confetti is fabricated.
+ * arrangement follows the preference description and shared avatar dimensions.
  */
 export function NativeLocalResult({
   controller: c,
@@ -215,9 +213,6 @@ export function NativeLocalResult({
     );
   }
   const names = c.game?.getHeaders?.() || {};
-  const totalBlunders = report
-    ? (report.counts.w.Blunder || 0) + (report.counts.b.Blunder || 0)
-    : "—";
   const hasMoves = !!(c.moves?.length || c.game?.history?.().length);
   const format = (seconds) =>
     seconds
@@ -287,20 +282,23 @@ export function NativeLocalResult({
             aria-label="Quick analysis"
           >
             <div className="am-local-result-counters">
-              <div style={{ "--result-counter": "#749bbf" }}>
-                <b title="The local model does not score Great Moves">—</b>
-                <span>Great Moves</span>
-              </div>
-              <div style={{ "--result-counter": "#ff7769" }}>
-                <b title="The local model does not score Misses">—</b>
-                <span>Misses</span>
-              </div>
-              <div style={{ "--result-counter": "#fa412d" }}>
-                <b aria-label={`Local estimated blunders: ${totalBlunders}`}>
-                  {totalBlunders}
-                </b>
-                <span>Blunders</span>
-              </div>
+              {[
+                ["Great", "Great Moves", "#749bbf"],
+                ["Miss", "Misses", "#ff7769"],
+                ["Blunder", "Blunders", "#fa412d"],
+              ].map(([classification, label, color]) => {
+                const count = report
+                  ? (report.counts.w[classification] || 0) + (report.counts.b[classification] || 0)
+                  : null;
+                return (
+                  <div key={classification} style={{ "--result-counter": color }}>
+                    <b aria-label={count === null ? `${label} unavailable` : `${label}: ${count}`}>
+                      {count ?? "—"}
+                    </b>
+                    <span>{label}</span>
+                  </div>
+                );
+              })}
             </div>
             {status === "running" ? (
               <div className="am-local-result-progress" role="status">
@@ -327,11 +325,11 @@ export function NativeLocalResult({
               <p className="am-local-result-analysis-note">
                 {report
                   ? "Local Stockfish estimates"
-                  : "Game Review uses your paired engine"}
+                  : hasMoves ? "Game Review uses Stockfish" : "No moves to analyze"}
               </p>
             )}
             <p className="am-local-result-score-note">
-              Great Moves and Misses are unavailable in the local model.
+              Counts combine moves from both players.
             </p>
             <button
               className="am-local-result-analysis-link"
