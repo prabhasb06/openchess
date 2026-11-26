@@ -198,20 +198,47 @@ async function checkPgnFiles() {
   console.log("Native PGN export and import passed after cancelling and reopening each document picker");
 }
 
-async function checkPgnExportRecreation() {
+async function checkPgnRecreation() {
   const name = "openchess-recreation-" + randomBytes(4).toString("hex") + ".pgn";
-  const pgn = '[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1';
+  const pgn = '[Event "' + name + '"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1';
   assert.match(serial, /^emulator-\d+$/, "Run the recreation check on an emulator");
   assert.match(packageName, /^local\.chess\.openchess(\.[a-zA-Z0-9_]+)+$/, "Use an isolated emulator test package");
-  try {
-    await page.evaluate(({ name, pgn }) => window.ChessLocalAndroid.saveFile(name, pgn), { name, pgn });
+  const restoredBrowsers = [];
+  const currentPid = () => shell("pidof " + packageName + " || true");
+  async function reclaimAppBehindPicker() {
     await waitForChooser(true);
     for (let attempt = 0; attempt < 25; attempt++) {
       shell("am", "kill", packageName);
-      if (!shell("pidof " + packageName + " || true")) break;
+      if (!currentPid()) break;
       await new Promise(resolve => setTimeout(resolve, 250));
     }
-    assert.equal(shell("pidof " + packageName + " || true"), "", "Android did not reclaim the app process behind the picker");
+    assert.equal(currentPid(), "", "Android did not reclaim the app process behind the picker");
+  }
+  async function reconnect() {
+    const endpoint = "tcp:" + localPort;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const restoredPid = currentPid();
+      if (restoredPid && shell("cat", "/proc/net/unix").includes("webview_devtools_remote_" + restoredPid)) {
+        execFileSync(adb, ["-s", serial, "forward", endpoint, "localabstract:webview_devtools_remote_" + restoredPid]);
+        const restored = await chromium.connectOverCDP("http://127.0.0.1:" + localPort, { timeout: 10000 });
+        restoredBrowsers.push(restored);
+        const context = restored.contexts()[0];
+        return context.pages()[0] || context.waitForEvent("page", { timeout: 10000 });
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assert.fail("The restored WebView did not open");
+  }
+  async function finishImport() {
+    await reclaimAppBehindPicker();
+    pickDownloads();
+    tapNativeControl(name);
+    await waitForChooser(false);
+    return reconnect();
+  }
+  try {
+    await page.evaluate(({ name, pgn }) => window.ChessLocalAndroid.saveFile(name, pgn), { name, pgn });
+    await reclaimAppBehindPicker();
     pickDownloads();
     tapNativeControl("SAVE");
     await waitForChooser(false);
@@ -225,9 +252,34 @@ async function checkPgnExportRecreation() {
     }
     assert.equal(exported, pgn, "The exported PGN after Android recreated the app activity must match the original");
     console.log("Native PGN export wrote the complete game after Android recreated the app activity");
+
+    let tab = await reconnect();
+    await tab.locator(".android-app").waitFor();
+    await tab.evaluate(() => {
+      localStorage.setItem("chess-local-review-pgn", '""');
+      history.replaceState(null, "", "#review");
+    });
+    await tab.reload({ waitUntil: "domcontentloaded" });
+    await tab.getByRole("button", { name: "Import PGN file", exact: true }).click();
+    tab = await finishImport();
+    await tab.locator('[data-mobile-review-status="complete"]').waitFor({ timeout: 20000 });
+    assert((await tab.evaluate(() => localStorage.getItem("chess-local-review-pgn"))).includes(name));
+    console.log("Game Review analyzed the selected PGN after Android recreated the app process");
+
+    await tab.evaluate(() => { location.hash = "analysis"; });
+    await tab.getByRole("button", { name: "Import PGN / FEN", exact: true }).click();
+    await tab.getByText("Choose PGN file", { exact: true }).click();
+    tab = await finishImport();
+    const selection = tab.getByRole("textbox", { name: "PGN or FEN", exact: true });
+    await selection.waitFor();
+    assert.equal(await selection.inputValue(), pgn);
+    await tab.getByRole("button", { name: "Load", exact: true }).click();
+    assert.equal(await tab.locator('[data-square="h4"]').first().getAttribute("aria-label"), "h4 black queen");
+    console.log("Analysis loaded the selected PGN after Android recreated the app process");
   } finally {
     if (/topResumedActivity=.*documentsui/.test(shell("dumpsys", "activity", "activities"))) back();
     if (downloads().includes(name)) shell("rm", "/sdcard/Download/" + name);
+    await Promise.all(restoredBrowsers.map(connection => connection.close().catch(() => {})));
   }
 }
 
@@ -809,8 +861,8 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes("--pgn-files")) {
     await checkPgnFiles();
-  } else if (process.argv.includes("--pgn-export-recreation")) {
-    await checkPgnExportRecreation();
+  } else if (process.argv.includes("--pgn-recreation")) {
+    await checkPgnRecreation();
   } else if (process.argv.includes("--lan")) {
     await checkLanPairing();
   } else if (process.argv.includes("--extended")) {

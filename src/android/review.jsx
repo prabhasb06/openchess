@@ -17,6 +17,7 @@ import {
 import { Board } from "../Board.jsx";
 import { sound, selectMoveSound } from "../audio.js";
 import { playHistoryMoveSound } from "./history-sound.js";
+import { watchRestoredPgn } from "../mobile-api.js";
 import {
   parseReviewPgn,
   runGameReview,
@@ -294,6 +295,14 @@ export function MobileReview({
       active.current?.abort();
     };
   }, [pgn]);
+  useEffect(() => watchRestoredPgn("review", ({ text, error }) => {
+    if (error) {
+      setError(error);
+      return;
+    }
+    setDraft(text);
+    void start(text);
+  }), [pgn]);
   useEffect(() => {
     const back = (e) => {
       if (consumeBack()) e.preventDefault();

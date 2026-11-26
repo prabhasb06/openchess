@@ -25,19 +25,24 @@ import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
 
 /** The bundled app can use on-device Stockfish or an explicitly paired computer. */
 public class MainActivity extends Activity {
   private static final String ORIGIN = "appassets.androidplatform.net";
   private static final String PENDING_EXPORT_STATE = "pendingExport";
+  private static final String PENDING_IMPORT_STATE = "pendingImportRoute";
+  private static final int MAX_IMPORT_BYTES = 200000;
   private WebView web;
   private SharedPreferences config;
   private OfflineStockfish offlineEngine;
   private final ExecutorService workers = Executors.newFixedThreadPool(3);
   private final ConcurrentHashMap<String, Socket> connections = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, AtomicBoolean> requests = new ConcurrentHashMap<>();
+  private final AtomicReference<JSONObject> restoredImport = new AtomicReference<>();
   private ValueCallback<Uri[]> fileCallback;
+  private String pendingImportRoute;
   private File pendingExport;
   private Runnable unregisterBack = () -> {};
 
@@ -45,6 +50,7 @@ public class MainActivity extends Activity {
     super.onCreate(state);
     String exportName = state == null ? null : state.getString(PENDING_EXPORT_STATE);
     if (exportName != null) pendingExport = new File(getCacheDir(), exportName);
+    if (state != null) pendingImportRoute = state.getString(PENDING_IMPORT_STATE);
     config = getSharedPreferences("engine", MODE_PRIVATE);
     offlineEngine = new OfflineStockfish(new File(getApplicationInfo().nativeLibraryDir));
     web = new WebView(this);
@@ -109,8 +115,17 @@ public class MainActivity extends Activity {
       @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
         if (fileCallback != null) fileCallback.onReceiveValue(null);
         fileCallback = callback;
+        String url = view.getUrl();
+        String route = url == null ? null : Uri.parse(url).getFragment();
+        pendingImportRoute = "analysis".equals(route) || "review".equals(route) ? route : null;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        try { startActivityForResult(intent, 20); } catch (Exception e) { callback.onReceiveValue(null); fileCallback = null; }
+        try {
+          startActivityForResult(intent, 20);
+        } catch (Exception e) {
+          callback.onReceiveValue(null);
+          fileCallback = null;
+          pendingImportRoute = null;
+        }
         return true;
       }
     });
@@ -162,6 +177,11 @@ public class MainActivity extends Activity {
       } catch (Exception e) { return "{}"; }
     }
     @JavascriptInterface public void configure() { runOnUiThread(() -> showConfiguration()); }
+    @JavascriptInterface public String takeRestoredPgn(String route) {
+      JSONObject picked = restoredImport.get();
+      return picked != null && picked.optString("route").equals(route) && restoredImport.compareAndSet(picked, null)
+          ? picked.toString() : "";
+    }
     @JavascriptInterface public void cancel(String id) {
       AtomicBoolean cancelled = requests.get(id);
       if (cancelled == null) return;
@@ -276,11 +296,16 @@ public class MainActivity extends Activity {
   }
   @Override protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
-    if (request == 20 && fileCallback != null) {
+    if (request == 20) {
       ValueCallback<Uri[]> callback = fileCallback;
+      String route = pendingImportRoute;
       fileCallback = null;
+      pendingImportRoute = null;
       Uri picked = result == RESULT_OK && data != null ? data.getData() : null;
-      callback.onReceiveValue(picked == null ? null : new Uri[] {picked});
+      if (callback != null) callback.onReceiveValue(picked == null ? null : new Uri[] {picked});
+      else if (route != null && picked != null && "content".equals(picked.getScheme())) {
+        workers.execute(() -> recoverPgn(route, picked));
+      }
     }
     if (request == 21) {
       File staged = pendingExport;
@@ -299,6 +324,33 @@ public class MainActivity extends Activity {
       } finally {
         if (staged != null) staged.delete();
       }
+    }
+  }
+  private void recoverPgn(String route, Uri picked) {
+    try {
+      JSONObject imported = new JSONObject().put("route", route);
+      try (InputStream source = getContentResolver().openInputStream(picked)) {
+        if (source == null) throw new IOException("Document provider did not open the file");
+        ByteArrayOutputStream content = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        while (content.size() <= MAX_IMPORT_BYTES) {
+          int count = source.read(buffer);
+          if (count < 0) break;
+          content.write(buffer, 0, count);
+        }
+        if (content.size() > MAX_IMPORT_BYTES) imported.put("error", "Choose a PGN file no larger than 200 KB.");
+        else imported.put("text", new String(content.toByteArray(), StandardCharsets.UTF_8));
+      } catch (IOException | SecurityException failure) {
+        imported.put("error", "Could not read this PGN file.");
+      }
+      restoredImport.set(imported);
+      runOnUiThread(() -> {
+        if (!isDestroyed()) web.evaluateJavascript("window.__chessNativePgnRestored?.()", null);
+      });
+    } catch (org.json.JSONException failure) {
+      runOnUiThread(() -> {
+        if (!isDestroyed()) Toast.makeText(this, "Could not read this PGN file.", Toast.LENGTH_LONG).show();
+      });
     }
   }
   @Override @SuppressWarnings("deprecation") // Android 8–12L delivers Back through this callback.
@@ -324,6 +376,7 @@ public class MainActivity extends Activity {
   }
   @Override protected void onSaveInstanceState(Bundle state) {
     if (pendingExport != null) state.putString(PENDING_EXPORT_STATE, pendingExport.getName());
+    if (pendingImportRoute != null) state.putString(PENDING_IMPORT_STATE, pendingImportRoute);
     web.saveState(state);
     super.onSaveInstanceState(state);
   }

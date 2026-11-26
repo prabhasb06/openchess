@@ -19,6 +19,8 @@ if (isAndroid) {
   };
   window.__chessNativeConfigured = () =>
     window.dispatchEvent(new Event("chess-engine-configured"));
+  window.__chessNativePgnRestored = () =>
+    window.dispatchEvent(new Event("chess-pgn-restored"));
 }
 export function openMobileSettings() {
   window.ChessLocalAndroid?.configure();
@@ -35,6 +37,16 @@ export function saveMobileFile(name, text) {
   if (!isAndroid) return false;
   window.ChessLocalAndroid.saveFile(name, text);
   return true;
+}
+export function watchRestoredPgn(route, receive) {
+  if (!isAndroid || !window.ChessLocalAndroid.takeRestoredPgn) return;
+  const claim = () => {
+    const payload = window.ChessLocalAndroid.takeRestoredPgn(route);
+    if (payload) receive(JSON.parse(payload));
+  };
+  window.addEventListener("chess-pgn-restored", claim);
+  claim();
+  return () => window.removeEventListener("chess-pgn-restored", claim);
 }
 export async function copyMobileText(text) {
   if (isAndroid && window.ChessLocalAndroid.copyText) {

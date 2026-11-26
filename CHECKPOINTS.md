@@ -97,7 +97,7 @@ Android runtime verification ran on the emulator. The Samsung was unavailable th
 
 A fresh Windows checkout with `core.autocrlf=true` rebuilt the exact published APK once the two build inputs were pinned to LF in Git.
 
-The emulator reproduced an empty PGN when Android reclaimed the Chess Local process behind the Save picker. The fixed build restored the pending export and wrote the original PGN. Ordinary PGN export, import, and picker cancellation also passed.
+The emulator reproduced an empty PGN when Android reclaimed Chess Local behind the Save picker and a lost selection behind the Open picker. The fixed build wrote the original export, started Game Review with the selected file, and restored the Analysis import dialog with the selected text. Ordinary PGN export, import, and picker cancellation also passed.
 
 The second coach Hint tap reveals the move calculated for the first clue, using one Stockfish search for both taps. Result screens now show the existing review counts for Great and Miss in two-player games and Miss in bot and coach games. All 26 source tests passed, and the offline emulator suite matched result counters against the full review.
 
@@ -114,8 +114,10 @@ node tests/android-emulator-smoke.mjs --review-resume
 node tests/android-emulator-smoke.mjs --stockfish-slider
 node tests/android-emulator-smoke.mjs --coach-review
 node tests/android-emulator-smoke.mjs --pgn-files
-node tests/android-emulator-smoke.mjs --pgn-export-recreation
+node tests/android-emulator-smoke.mjs --pgn-recreation
 node tests/android-emulator-smoke.mjs --lan
 ```
 
 Use `--fresh` on a clean test install. For a signed upgrade, run the smoke suite on the earlier build, capture the populated state with `--save-state`, then install the newer build over the same test package and run `--check-state`. Set `OPENCHESS_TEST_STATE_FILE` to keep upgrade snapshots for different version pairs. The LAN check temporarily enables the emulator network and uses the PC's local engine. Set `STOCKFISH_PATH` to the existing Windows executable for the Node and LAN checks.
+
+The PGN recreation check uses an isolated emulator package and simulates Android reclaiming the app while the system picker is open.

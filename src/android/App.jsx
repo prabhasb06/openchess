@@ -32,7 +32,7 @@ import { MobileOnboarding } from "./onboarding";
 import { useMobileGame } from "./useMobileGame";
 import { configureMobileSound } from "./audio";
 import { parseReviewPgn } from "../review-model";
-import { openMobileSettings, apiFetch, saveMobileFile } from "../mobile-api";
+import { openMobileSettings, apiFetch, saveMobileFile, watchRestoredPgn } from "../mobile-api";
 import { jsx, jsxs } from "react/jsx-runtime";
 import { coachSetup } from "./offline-opponents";
 import "./app.css";
@@ -420,6 +420,15 @@ export function MobileApp() {
         setError("Could not read this PGN file.");
     }
   }
+  useEffect(() => {
+    if (route !== "analysis") return;
+    return watchRestoredPgn("analysis", ({ text, error }) => {
+      importRead.current++;
+      setImportValue(text ?? "");
+      setError(error ?? "");
+      setModal({ type: "import", title: "Load a game or position" });
+    });
+  }, [route]);
   const sessions = read("mobile-sessions-v1", {}),
     legacy = read("sessions", {});
   const hasBotSession =
