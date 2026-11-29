@@ -79,6 +79,14 @@ To repeat the benchmark with the existing Stockfish executable, run `node tests/
 
 The signed ARM64 APK rebuilt from commit `6c5f5b97d481120b0baeb2a5edee3cc75170750a` matched the APK downloaded from GitHub, the release digest, and the downloadable `SHA256SUMS.txt`. Use an LF checkout when reproducing this APK on Windows. Vite's generated Android HTML and the packaged Stockfish license both changed when Git converted their source files to CRLF.
 
+## Restore the 2.6 mobile interface in 2.6.12
+
+The release builder now takes the complete `assets/www` bundle from the verified 2.6.1 offline APK (SHA-256 `c53a61a80311f299cf155d7aaa9e3e2f5a909e4242d65ac1fb3cc3c2378120bf`) and packages it with the current Android bridge and Stockfish binary. It rejects a different UI archive and prevents a release build that omits the legacy bundle. A comparison of all 1,203 web assets found no changed or missing UI files.
+
+The Android 17 x86-64 emulator upgraded its existing 2.6.5 install to 2.6.12 (version code 24) with the original `firstInstallTime` unchanged. The original Home, bot catalog, and game board rendered. After `1. e4`, the Zach (100) bot made the offline Stockfish reply `1... e6`. The emulator's ARM64-only failure was avoided by using the existing x86-64 build of the same Stockfish 18 source. The emulator APK was signed with the original Chess Local certificate.
+
+The ARM64 release APK is `downloads/chess-local-2.6.12.apk`, signed with the original Chess Local certificate. SHA-256: `e965daba209137dd0ae6960c6370615514a9b0de33cb7a969ce447ded04568e6`. The Galaxy A36 was not updated in this checkpoint because it disconnected from ADB before installation; its app was not opened or removed.
+
 | Release check | Result |
 | --- | --- |
 | Application | `local.chess.app`, 2.6.10, version code 22 |

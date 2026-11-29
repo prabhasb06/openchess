@@ -24,7 +24,7 @@ npm ci
 npm run build:apk
 ```
 
-The default APK is `downloads/openchess.apk`, package `local.chess.openchess`, signed with a local development key. For an in-place update to Chess Local, set `OPENCHESS_SIGNING_KEY`, `OPENCHESS_SIGNING_ALIAS`, and `OPENCHESS_SIGNING_PASSWORD` in your local environment. Build the same Vite bundle and run `python android/build.py --release`. The release command writes `downloads/chess-local.apk` with package `local.chess.app` and verifies the original signing certificate before publishing the file locally. Version 2.6.10 uses Android version code 22.
+The default APK is `downloads/openchess.apk`, package `local.chess.openchess`, signed with a local development key. For an in-place update to Chess Local, set `OPENCHESS_SIGNING_KEY`, `OPENCHESS_SIGNING_ALIAS`, and `OPENCHESS_SIGNING_PASSWORD` in your local environment. The React development build uses `python android/build.py --release`. To retain the original 2.6.1 mobile interface while using the current native Stockfish backend, pass the byte-verified 2.6.1 package with `--legacy-ui-apk C:/path/to/chess-local-2.6.1-offline.apk`. Version 2.6.12 uses Android version code 24 and packages that complete original UI bundle unchanged.
 
 To reproduce the published `v2.6.10` APK on Windows, run `git fetch origin tag v2.6.10` followed by `git -c core.autocrlf=false worktree add --detach ../openchess-v2.6.10 v2.6.10`. Build with the release toolchain, engine and signing key. The current branch's Git attributes preserve the required line endings on new checkouts. The published checksum and verification results are recorded in [CHECKPOINTS.md](CHECKPOINTS.md).
 

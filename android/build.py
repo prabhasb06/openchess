@@ -17,6 +17,28 @@ ANDROID = "http://schemas.android.com/apk/res/android"
 EXE = ".exe" if os.name == "nt" else ""
 CHESS_LOCAL_ID = "local.chess.app"
 CHESS_LOCAL_CERTIFICATE = "e17f8270c7a1b2b63ab2efc8365476df63ede994a63a37bcf16d77e699519cdc"
+LEGACY_UI_SHA256 = "c53a61a80311f299cf155d7aaa9e3e2f5a909e4242d65ac1fb3cc3c2378120bf"
+
+def copy_legacy_ui(apk_path, destination):
+    """Package the verified 2.6.1 web UI unchanged, with the current native backend."""
+    if not apk_path.is_file():
+        raise SystemExit(f"The verified 2.6.1 UI APK was not found: {apk_path}")
+    digest = hashlib.sha256(apk_path.read_bytes()).hexdigest()
+    if digest != LEGACY_UI_SHA256:
+        raise SystemExit("The supplied legacy UI APK does not match the verified 2.6.1 baseline.")
+    prefix = "assets/www/"
+    with zipfile.ZipFile(apk_path) as archive:
+        members = [entry for entry in archive.infolist() if entry.filename.startswith(prefix) and not entry.is_dir()]
+        if not any(entry.filename == prefix + "android.html" for entry in members):
+            raise SystemExit("The verified APK does not contain its Android entry page.")
+        for entry in members:
+            relative = Path(*entry.filename[len(prefix):].split("/"))
+            if relative.is_absolute() or ".." in relative.parts:
+                raise SystemExit("The legacy UI archive contains an unsafe asset path.")
+            output = destination / relative
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as source, output.open("wb") as target:
+                shutil.copyfileobj(source, target)
 
 def run(*args):
     subprocess.run([str(arg) for arg in args], check=True)
@@ -49,6 +71,8 @@ def build(args):
     custom_key = "OPENCHESS_SIGNING_KEY" in os.environ
     if args.release and (not custom_key or args.application_id):
         raise SystemExit("--release requires the original Chess Local signing key and package ID.")
+    if args.release and not args.legacy_ui_apk:
+        raise SystemExit("--release requires --legacy-ui-apk to preserve the verified 2.6 interface.")
     if not args.release and args.application_id == CHESS_LOCAL_ID:
         raise SystemExit("Use --release and the original signing key for local.chess.app.")
     app_id = CHESS_LOCAL_ID if args.release else args.application_id or "local.chess.openchess"
@@ -68,10 +92,13 @@ def build(args):
     with tempfile.TemporaryDirectory(prefix="openchess-apk-") as temporary:
         work = Path(temporary)
         web = work / "assets/www"
-        shutil.copytree(PROJECT / "dist-apk", web)
-        shutil.copytree(PROJECT / "public/chess-local", web / "chess-local")
+        if args.legacy_ui_apk:
+            copy_legacy_ui(args.legacy_ui_apk, web)
+        else:
+            shutil.copytree(PROJECT / "dist-apk", web)
+            shutil.copytree(PROJECT / "public/chess-local", web / "chess-local")
         notice = web / "chess-local/stockfish"
-        notice.mkdir()
+        notice.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "engine/COPYING.txt", notice / "COPYING.txt")
         engine_record.update(abi=abi, binarySha256=digest)
         (notice / "stockfish.json").write_text(json.dumps(engine_record, indent=2), encoding="utf8")
@@ -122,5 +149,7 @@ if __name__ == "__main__":
     parser.add_argument("--release", action="store_true", help="Build an update signed with the original Chess Local key.")
     parser.add_argument("--emulator", action="store_true")
     parser.add_argument("--application-id", help="Use a separate package ID for local testing.")
+    parser.add_argument("--legacy-ui-apk", type=Path,
+                        help="Use the byte-verified Chess Local 2.6.1 visual bundle with the current Android backend.")
     parser.add_argument("--output", type=Path, help="Override the output APK path.")
     build(parser.parse_args())
