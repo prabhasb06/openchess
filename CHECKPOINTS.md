@@ -85,7 +85,7 @@ The release builder now takes the complete `assets/www` bundle from the verified
 
 The Android 17 x86-64 emulator upgraded its existing 2.6.5 install to 2.6.12 (version code 24) with the original `firstInstallTime` unchanged. The original Home, bot catalog, and game board rendered. After `1. e4`, the Zach (100) bot made the offline Stockfish reply `1... e6`. The emulator's ARM64-only failure was avoided by using the existing x86-64 build of the same Stockfish 18 source. The emulator APK was signed with the original Chess Local certificate.
 
-The ARM64 release APK is `downloads/chess-local-2.6.12.apk`, signed with the original Chess Local certificate. SHA-256: `e965daba209137dd0ae6960c6370615514a9b0de33cb7a969ce447ded04568e6`. The Galaxy A36 was not updated in this checkpoint because it disconnected from ADB before installation; its app was not opened or removed.
+The ARM64 release APK is `downloads/chess-local-2.6.12.apk`, signed with the original Chess Local certificate. SHA-256: `e965daba209137dd0ae6960c6370615514a9b0de33cb7a969ce447ded04568e6`. The Galaxy A36 (SM_A366E) then received the same APK using `adb install -r`. Android reported version 2.6.12/code 24 and retained the original `firstInstallTime` (`2026-11-18 18:34:25`). The app was not brought to the foreground; emulator checks covered the live UI and engine move.
 
 | Release check | Result |
 | --- | --- |
